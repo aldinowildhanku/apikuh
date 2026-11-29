@@ -399,15 +399,18 @@ class ReceiptGeneratorController extends Controller
 
             $itemsHtml .= '<div class="item">'
                 . '<div class="item-name">' . e($item['name']) . '</div>'
-                . '<div class="item-detail">'
-                . '<span>' . e($qtyDisplay) . ' ' . e($item['unit']) . ' x ' . e($item['price_formatted']) . '</span>'
-                . '<span>' . e($item['total_formatted']) . '</span>'
-                . '</div></div>';
+                . '<table class="kv-table item-detail">'
+                . '<tr>'
+                . '<td class="kv-left">' . e($qtyDisplay) . ' ' . e($item['unit']) . ' x ' . e($item['price_formatted']) . '</td>'
+                . '<td class="kv-right">' . e($item['total_formatted']) . '</td>'
+                . '</tr>'
+                . '</table>'
+                . '</div>';
         }
 
         $taxHtml = $data['type'] === 'resto' && $data['tax_amount'] > 0
-            ? '<div class="row"><span>SUBTOTAL</span><span>' . e($this->formatRupiah($data['subtotal'])) . '</span></div>'
-            . '<div class="row"><span>PPN / PB1 (10%)</span><span>' . e($this->formatRupiah($data['tax_amount'])) . '</span></div>'
+            ? '<table class="kv-table row"><tr><td class="kv-left">SUBTOTAL</td><td class="kv-right">' . e($this->formatRupiah($data['subtotal'])) . '</td></tr></table>'
+            . '<table class="kv-table row"><tr><td class="kv-left">PPN / PB1 (10%)</td><td class="kv-right">' . e($this->formatRupiah($data['tax_amount'])) . '</td></tr></table>'
             : '';
 
         $footerText = $data['type'] === 'resto'
@@ -416,18 +419,22 @@ class ReceiptGeneratorController extends Controller
 
         return '<!DOCTYPE html><html lang="id"><head><meta charset="UTF-8"><style>'
             . '* { box-sizing: border-box; }'
-            . 'body { width: 80mm; margin: 0 auto; padding: 12px; background: ' . $theme['bg'] . '; color: ' . $theme['text'] . '; font-family: ' . $theme['font'] . '; font-size: 11px; }'
+            . 'body { width: 80mm; max-width: 100%; margin: 0 auto; padding: 12px; background: ' . $theme['bg'] . '; color: ' . $theme['text'] . '; font-family: ' . $theme['font'] . '; font-size: 11px; }'
             . '.center { text-align: center; }'
             . '.store-name { font-size: 13.5px; font-weight: bold; color: ' . $theme['accent'] . '; }'
             . '.muted { font-size: 9.5px; color: ' . $theme['muted'] . '; margin-top: 2px; }'
             . '.badge { display: inline-block; margin-top: 6px; padding: 2px 8px; border: 1px solid ' . $theme['accent'] . '; font-size: 9px; font-weight: bold; }'
             . '.line { border-top: ' . $theme['divider'] . '; margin: 8px 0; }'
             . '.double-line { border-top: ' . $theme['double'] . '; margin: 6px 0; }'
-            . '.meta, .row, .item-detail { display: flex; justify-content: space-between; font-size: 10px; color: ' . $theme['muted'] . '; margin-bottom: 3px; }'
+            . '.kv-table { width: 100%; border-collapse: collapse; }'
+            . '.kv-left { text-align: left; vertical-align: top; padding: 1px 4px 1px 0; }'
+            . '.kv-right { text-align: right; vertical-align: top; padding: 1px 0 1px 4px; white-space: nowrap; }'
+            . '.meta, .row, .item-detail { font-size: 10px; color: ' . $theme['muted'] . '; margin-bottom: 3px; }'
             . '.item { margin-bottom: 6px; }'
-            . '.item-name { font-weight: bold; color: ' . $theme['text'] . '; }'
+            . '.item-name { font-weight: bold; color: ' . $theme['text'] . '; margin-bottom: 1px; }'
             . '.summary { background: ' . $theme['summary_bg'] . '; padding: 6px 8px; border-radius: 4px; margin-top: 6px; }'
-            . '.grand { display: flex; justify-content: space-between; font-size: 13.5px; font-weight: bold; color: ' . $theme['accent'] . '; margin-top: 4px; }'
+            . '.grand { font-size: 13.5px; font-weight: bold; color: ' . $theme['accent'] . '; margin-top: 4px; }'
+            . '.grand .kv-left, .grand .kv-right { padding-top: 3px; }'
             . '.footer { text-align: center; font-size: 9px; color: ' . $theme['muted'] . '; margin-top: 10px; line-height: 1.4; }'
             . '</style></head><body>'
             . '<div class="center">'
@@ -437,15 +444,15 @@ class ReceiptGeneratorController extends Controller
             . '<div class="badge">' . $badgeText . '</div>'
             . '</div>'
             . '<div class="line"></div>'
-            . '<div class="meta"><span>No. Struk</span><strong>' . e($data['receipt_number']) . '</strong></div>'
-            . '<div class="meta"><span>Tanggal</span><span>' . e($data['receipt_date']) . ' ' . e($data['receipt_time']) . '</span></div>'
-            . '<div class="meta"><span>Kasir</span><span>' . e($data['cashier_name']) . '</span></div>'
+            . '<table class="kv-table meta"><tr><td class="kv-left">No. Struk</td><td class="kv-right"><strong>' . e($data['receipt_number']) . '</strong></td></tr></table>'
+            . '<table class="kv-table meta"><tr><td class="kv-left">Tanggal</td><td class="kv-right">' . e($data['receipt_date']) . ' ' . e($data['receipt_time']) . '</td></tr></table>'
+            . '<table class="kv-table meta"><tr><td class="kv-left">Kasir</td><td class="kv-right">' . e($data['cashier_name']) . '</td></tr></table>'
             . '<div class="line"></div>'
             . $itemsHtml
             . '<div class="summary">'
             . $taxHtml
             . '<div class="double-line"></div>'
-            . '<div class="grand"><span>TOTAL</span><span>' . e($this->formatRupiah($data['grand_total'])) . '</span></div>'
+            . '<table class="kv-table grand"><tr><td class="kv-left">TOTAL</td><td class="kv-right">' . e($this->formatRupiah($data['grand_total'])) . '</td></tr></table>'
             . '</div>'
             . '<div class="footer">' . $footerText . '</div>'
             . '</body></html>';
