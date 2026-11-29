@@ -7,6 +7,7 @@ use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Str;
+use Imagick;
 
 class ReceiptGeneratorController extends Controller
 {
@@ -142,7 +143,7 @@ class ReceiptGeneratorController extends Controller
     public function generateBatch(Request $request)
     {
         $validated = $request->validate([
-            'export_format' => 'nullable|in:json,pdf',
+            'export_format' => 'nullable|in:json,pdf,png',
             'save_history' => 'nullable|boolean',
             'receipts' => 'required|array|min:1|max:50',
             'receipts.*.type' => 'required|in:resto,non_resto',
@@ -164,6 +165,14 @@ class ReceiptGeneratorController extends Controller
 
         $exportFormat = $validated['export_format'] ?? 'json';
         $saveHistory = (bool) ($validated['save_history'] ?? false);
+
+        if ($exportFormat === 'png' && !extension_loaded('imagick')) {
+            return response()->json([
+                'status' => 'error',
+                'message' => 'Ekstensi PHP Imagick belum aktif di server untuk export PNG.',
+            ], 503);
+        }
+
         $results = [];
 
         foreach ($validated['receipts'] as $index => $input) {
@@ -260,28 +269,88 @@ class ReceiptGeneratorController extends Controller
                     ->setPaper([0, 0, 226.77, 680], 'portrait')
                     ->output();
 
+                $encoded = base64_encode($binary);
                 $pdfs[] = [
                     'index' => $item['index'],
                     'uuid' => $item['uuid'],
                     'receipt_number' => $item['receipt_number'],
                     'filename' => $item['receipt_number'] . '.pdf',
-                    'pdf_base64' => base64_encode($binary),
+                    'base64' => $encoded,
+                    'pdf_base64' => $encoded,
                 ];
             }
 
             return response()->json([
                 'status' => 'ok',
+                'format' => 'pdf',
                 'count' => count($pdfs),
                 'files' => $pdfs,
             ], 200);
         }
 
+        if ($exportFormat === 'png') {
+            if (count($results) === 1) {
+                $pngBinary = $this->renderPngBinaryFromHtml($results[0]['html']);
+
+                return response($pngBinary, 200, [
+                    'Content-Type' => 'image/png',
+                    'Content-Disposition' => 'attachment; filename="' . $results[0]['receipt_number'] . '.png"',
+                ]);
+            }
+
+            $pngs = [];
+            foreach ($results as $item) {
+                $pngBinary = $this->renderPngBinaryFromHtml($item['html']);
+                $encoded = base64_encode($pngBinary);
+
+                $pngs[] = [
+                    'index' => $item['index'],
+                    'uuid' => $item['uuid'],
+                    'receipt_number' => $item['receipt_number'],
+                    'filename' => $item['receipt_number'] . '.png',
+                    'base64' => $encoded,
+                    'png_base64' => $encoded,
+                ];
+            }
+
+            return response()->json([
+                'status' => 'ok',
+                'format' => 'png',
+                'count' => count($pngs),
+                'files' => $pngs,
+            ], 200);
+        }
+
         return response()->json([
             'status' => 'ok',
+            'format' => 'json',
             'count' => count($results),
             'saved_to_db' => $saveHistory,
             'receipts' => $results,
         ], 200);
+    }
+
+    private function renderPngBinaryFromHtml(string $html): string
+    {
+        $pdfBinary = Pdf::loadHTML($html)
+            ->setPaper([0, 0, 226.77, 680], 'portrait')
+            ->output();
+
+        $imagick = new Imagick();
+        $imagick->setResolution(150, 150);
+        $imagick->readImageBlob($pdfBinary);
+        $imagick->setIteratorIndex(0);
+        $imagick->setImageFormat('png');
+        $imagick->setImageAlphaChannel(Imagick::ALPHACHANNEL_REMOVE);
+        $imagick->trimImage(0);
+        $imagick->setImagePage(0, 0, 0, 0);
+        $imagick->borderImage('white', 12, 12);
+
+        $blob = $imagick->getImageBlob();
+        $imagick->clear();
+        $imagick->destroy();
+
+        return $blob;
     }
 
     private function generateReceiptNumber(string $storeName, Carbon $date, int $index): string
