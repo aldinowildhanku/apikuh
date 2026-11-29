@@ -1,12 +1,12 @@
 <?php
+
 namespace App\Http\Controllers;
 
 use App\Models\Receipt;
-use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Process;
 use Illuminate\Support\Str;
-use Imagick;
 
 class ReceiptGeneratorController extends Controller
 {
@@ -164,14 +164,6 @@ class ReceiptGeneratorController extends Controller
 
         $exportFormat = $validated['export_format'] ?? 'json';
         $saveHistory = (bool) ($validated['save_history'] ?? false);
-
-        if ($exportFormat === 'png' && !extension_loaded('imagick')) {
-            return response()->json([
-                'status' => 'error',
-                'message' => 'Ekstensi PHP Imagick belum aktif di server untuk export PNG.',
-            ], 503);
-        }
-
         $results = [];
 
         foreach ($validated['receipts'] as $index => $input) {
@@ -254,69 +246,47 @@ class ReceiptGeneratorController extends Controller
             ];
         }
 
-        if ($exportFormat === 'pdf') {
+        if ($exportFormat === 'pdf' || $exportFormat === 'png') {
+            $extension = $exportFormat === 'pdf' ? 'pdf' : 'png';
+            $mimeType = $exportFormat === 'pdf' ? 'application/pdf' : 'image/png';
+
             if (count($results) === 1) {
-                $singlePdf = Pdf::loadHTML($results[0]['html'])
-                    ->setPaper([0, 0, 226.77, 680], 'portrait');
+                $binary = $this->renderBinaryWithPuppeteer($results[0]['html'], $extension);
+                $filename = $results[0]['receipt_number'] . '.' . $extension;
 
-                return $singlePdf->download($results[0]['receipt_number'] . '.pdf');
-            }
-
-            $pdfs = [];
-            foreach ($results as $item) {
-                $binary = Pdf::loadHTML($item['html'])
-                    ->setPaper([0, 0, 226.77, 680], 'portrait')
-                    ->output();
-
-                $encoded = base64_encode($binary);
-                $pdfs[] = [
-                    'index' => $item['index'],
-                    'uuid' => $item['uuid'],
-                    'receipt_number' => $item['receipt_number'],
-                    'filename' => $item['receipt_number'] . '.pdf',
-                    'base64' => $encoded,
-                    'pdf_base64' => $encoded,
-                ];
-            }
-
-            return response()->json([
-                'status' => 'ok',
-                'format' => 'pdf',
-                'count' => count($pdfs),
-                'files' => $pdfs,
-            ], 200);
-        }
-
-        if ($exportFormat === 'png') {
-            if (count($results) === 1) {
-                $pngBinary = $this->renderPngBinaryFromHtml($results[0]['html']);
-
-                return response($pngBinary, 200, [
-                    'Content-Type' => 'image/png',
-                    'Content-Disposition' => 'attachment; filename="' . $results[0]['receipt_number'] . '.png"',
+                return response($binary, 200, [
+                    'Content-Type' => $mimeType,
+                    'Content-Disposition' => 'attachment; filename="' . $filename . '"',
                 ]);
             }
 
-            $pngs = [];
+            $files = [];
             foreach ($results as $item) {
-                $pngBinary = $this->renderPngBinaryFromHtml($item['html']);
-                $encoded = base64_encode($pngBinary);
+                $binary = $this->renderBinaryWithPuppeteer($item['html'], $extension);
+                $encoded = base64_encode($binary);
 
-                $pngs[] = [
+                $fileEntry = [
                     'index' => $item['index'],
                     'uuid' => $item['uuid'],
                     'receipt_number' => $item['receipt_number'],
-                    'filename' => $item['receipt_number'] . '.png',
+                    'filename' => $item['receipt_number'] . '.' . $extension,
                     'base64' => $encoded,
-                    'png_base64' => $encoded,
                 ];
+
+                if ($exportFormat === 'pdf') {
+                    $fileEntry['pdf_base64'] = $encoded;
+                } else {
+                    $fileEntry['png_base64'] = $encoded;
+                }
+
+                $files[] = $fileEntry;
             }
 
             return response()->json([
                 'status' => 'ok',
-                'format' => 'png',
-                'count' => count($pngs),
-                'files' => $pngs,
+                'format' => $exportFormat,
+                'count' => count($files),
+                'files' => $files,
             ], 200);
         }
 
@@ -329,27 +299,55 @@ class ReceiptGeneratorController extends Controller
         ], 200);
     }
 
-    private function renderPngBinaryFromHtml(string $html): string
+    private function renderBinaryWithPuppeteer(string $html, string $format): string
     {
-        $pdfBinary = Pdf::loadHTML($html)
-            ->setPaper([0, 0, 226.77, 680], 'portrait')
-            ->output();
+        $tempDir = storage_path('app/temp-receipts');
+        if (!is_dir($tempDir)) {
+            mkdir($tempDir, 0755, true);
+        }
 
-        $imagick = new Imagick();
-        $imagick->setResolution(150, 150);
-        $imagick->readImageBlob($pdfBinary);
-        $imagick->setIteratorIndex(0);
-        $imagick->setImageFormat('png');
-        $imagick->setImageAlphaChannel(Imagick::ALPHACHANNEL_REMOVE);
-        $imagick->trimImage(0);
-        $imagick->setImagePage(0, 0, 0, 0);
-        $imagick->borderImage('white', 12, 12);
+        $id = (string) Str::uuid();
+        $htmlFile = $tempDir . DIRECTORY_SEPARATOR . $id . '.html';
+        $outFile = $tempDir . DIRECTORY_SEPARATOR . $id . '.' . $format;
 
-        $blob = $imagick->getImageBlob();
-        $imagick->clear();
-        $imagick->destroy();
+        file_put_contents($htmlFile, $html);
 
-        return $blob;
+        try {
+            $scriptPath = base_path('scripts/render-receipt.mjs');
+            $nodeBinary = $this->resolveNodeBinary();
+
+            $result = Process::timeout(60)->run([
+                $nodeBinary,
+                $scriptPath,
+                $htmlFile,
+                $outFile,
+                $format,
+            ]);
+
+            if (!$result->successful() || !file_exists($outFile)) {
+                throw new \RuntimeException('Puppeteer gagal merender nota: ' . $result->errorOutput());
+            }
+
+            return file_get_contents($outFile);
+        } finally {
+            if (file_exists($htmlFile)) {
+                @unlink($htmlFile);
+            }
+            if (file_exists($outFile)) {
+                @unlink($outFile);
+            }
+        }
+    }
+
+    private function resolveNodeBinary(): string
+    {
+        foreach (['/usr/bin/node', '/usr/local/bin/node'] as $candidate) {
+            if (file_exists($candidate)) {
+                return $candidate;
+            }
+        }
+
+        return 'node';
     }
 
     private function generateReceiptNumber(string $storeName, Carbon $date, int $index): string
@@ -398,18 +396,15 @@ class ReceiptGeneratorController extends Controller
 
             $itemsHtml .= '<div class="item">'
                 . '<div class="item-name">' . e($item['name']) . '</div>'
-                . '<table class="kv-table item-detail">'
-                . '<tr>'
-                . '<td class="kv-left">' . e($qtyDisplay) . ' ' . e($item['unit']) . ' x ' . e($item['price_formatted']) . '</td>'
-                . '<td class="kv-right">' . e($item['total_formatted']) . '</td>'
-                . '</tr>'
-                . '</table>'
-                . '</div>';
+                . '<div class="item-detail">'
+                . '<span>' . e($qtyDisplay) . ' ' . e($item['unit']) . ' x ' . e($item['price_formatted']) . '</span>'
+                . '<span>' . e($item['total_formatted']) . '</span>'
+                . '</div></div>';
         }
 
         $taxHtml = $data['type'] === 'resto' && $data['tax_amount'] > 0
-            ? '<table class="kv-table row"><tr><td class="kv-left">SUBTOTAL</td><td class="kv-right">' . e($this->formatRupiah($data['subtotal'])) . '</td></tr></table>'
-            . '<table class="kv-table row"><tr><td class="kv-left">PPN / PB1 (10%)</td><td class="kv-right">' . e($this->formatRupiah($data['tax_amount'])) . '</td></tr></table>'
+            ? '<div class="row"><span>SUBTOTAL</span><span>' . e($this->formatRupiah($data['subtotal'])) . '</span></div>'
+            . '<div class="row"><span>PPN / PB1 (10%)</span><span>' . e($this->formatRupiah($data['tax_amount'])) . '</span></div>'
             : '';
 
         $footerText = $data['type'] === 'resto'
@@ -417,23 +412,21 @@ class ReceiptGeneratorController extends Controller
             : 'Terima kasih sudah berbelanja!<br>Simpan struk ini sebagai bukti pembayaran sah';
 
         return '<!DOCTYPE html><html lang="id"><head><meta charset="UTF-8"><style>'
+            . '@page { size: 80mm auto; margin: 0; }'
             . '* { box-sizing: border-box; }'
-            . 'body { width: 80mm; max-width: 100%; margin: 0 auto; padding: 12px; background: ' . $theme['bg'] . '; color: ' . $theme['text'] . '; font-family: ' . $theme['font'] . '; font-size: 11px; }'
+            . 'html, body { width: 80mm; margin: 0; padding: 0; background: ' . $theme['bg'] . '; }'
+            . 'body { padding: 14px; color: ' . $theme['text'] . '; font-family: ' . $theme['font'] . '; font-size: 11px; }'
             . '.center { text-align: center; }'
             . '.store-name { font-size: 13.5px; font-weight: bold; color: ' . $theme['accent'] . '; }'
             . '.muted { font-size: 9.5px; color: ' . $theme['muted'] . '; margin-top: 2px; }'
             . '.badge { display: inline-block; margin-top: 6px; padding: 2px 8px; border: 1px solid ' . $theme['accent'] . '; font-size: 9px; font-weight: bold; }'
             . '.line { border-top: ' . $theme['divider'] . '; margin: 8px 0; }'
             . '.double-line { border-top: ' . $theme['double'] . '; margin: 6px 0; }'
-            . '.kv-table { width: 100%; border-collapse: collapse; }'
-            . '.kv-left { text-align: left; vertical-align: top; padding: 1px 4px 1px 0; }'
-            . '.kv-right { text-align: right; vertical-align: top; padding: 1px 0 1px 4px; white-space: nowrap; }'
-            . '.meta, .row, .item-detail { font-size: 10px; color: ' . $theme['muted'] . '; margin-bottom: 3px; }'
+            . '.meta, .row, .item-detail { display: flex; justify-content: space-between; font-size: 10px; color: ' . $theme['muted'] . '; margin-bottom: 3px; }'
             . '.item { margin-bottom: 6px; }'
-            . '.item-name { font-weight: bold; color: ' . $theme['text'] . '; margin-bottom: 1px; }'
+            . '.item-name { font-weight: bold; color: ' . $theme['text'] . '; }'
             . '.summary { background: ' . $theme['summary_bg'] . '; padding: 6px 8px; border-radius: 4px; margin-top: 6px; }'
-            . '.grand { font-size: 13.5px; font-weight: bold; color: ' . $theme['accent'] . '; margin-top: 4px; }'
-            . '.grand .kv-left, .grand .kv-right { padding-top: 3px; }'
+            . '.grand { display: flex; justify-content: space-between; font-size: 13.5px; font-weight: bold; color: ' . $theme['accent'] . '; margin-top: 4px; }'
             . '.footer { text-align: center; font-size: 9px; color: ' . $theme['muted'] . '; margin-top: 10px; line-height: 1.4; }'
             . '</style></head><body>'
             . '<div class="center">'
@@ -443,15 +436,15 @@ class ReceiptGeneratorController extends Controller
             . '<div class="badge">' . $badgeText . '</div>'
             . '</div>'
             . '<div class="line"></div>'
-            . '<table class="kv-table meta"><tr><td class="kv-left">No. Struk</td><td class="kv-right"><strong>' . e($data['receipt_number']) . '</strong></td></tr></table>'
-            . '<table class="kv-table meta"><tr><td class="kv-left">Tanggal</td><td class="kv-right">' . e($data['receipt_date']) . ' ' . e($data['receipt_time']) . '</td></tr></table>'
-            . '<table class="kv-table meta"><tr><td class="kv-left">Kasir</td><td class="kv-right">' . e($data['cashier_name']) . '</td></tr></table>'
+            . '<div class="meta"><span>No. Struk</span><strong>' . e($data['receipt_number']) . '</strong></div>'
+            . '<div class="meta"><span>Tanggal</span><span>' . e($data['receipt_date']) . ' ' . e($data['receipt_time']) . '</span></div>'
+            . '<div class="meta"><span>Kasir</span><span>' . e($data['cashier_name']) . '</span></div>'
             . '<div class="line"></div>'
             . $itemsHtml
             . '<div class="summary">'
             . $taxHtml
             . '<div class="double-line"></div>'
-            . '<table class="kv-table grand"><tr><td class="kv-left">TOTAL</td><td class="kv-right">' . e($this->formatRupiah($data['grand_total'])) . '</td></tr></table>'
+            . '<div class="grand"><span>TOTAL</span><span>' . e($this->formatRupiah($data['grand_total'])) . '</span></div>'
             . '</div>'
             . '<div class="footer">' . $footerText . '</div>'
             . '</body></html>';
