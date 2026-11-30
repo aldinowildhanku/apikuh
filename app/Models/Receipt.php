@@ -11,6 +11,7 @@ class Receipt extends Model
         'uuid',
         'receipt_number',
         'type',
+        'paper_width',
         'theme_id',
         'store_name',
         'store_address',

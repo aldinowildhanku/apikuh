@@ -135,6 +135,7 @@ class ReceiptGeneratorController extends Controller
 
         return response()->json([
             'status' => 'ok',
+            'paper_widths' => ['80mm', '50mm'],
             'templates' => $list,
         ]);
     }
@@ -146,6 +147,7 @@ class ReceiptGeneratorController extends Controller
             'save_history' => 'nullable|boolean',
             'receipts' => 'required|array|min:1|max:50',
             'receipts.*.type' => 'required|in:resto,non_resto',
+            'receipts.*.paper_width' => 'nullable|in:80mm,50mm',
             'receipts.*.theme_id' => 'nullable|integer|min:0|max:9',
             'receipts.*.store_name' => 'required|string|max:150',
             'receipts.*.store_address' => 'required|string|max:255',
@@ -168,6 +170,7 @@ class ReceiptGeneratorController extends Controller
 
         foreach ($validated['receipts'] as $index => $input) {
             $type = $input['type'];
+            $paperWidth = $input['paper_width'] ?? '80mm';
             $themeId = (int) ($input['theme_id'] ?? 0);
             $theme = self::THEMES[$themeId] ?? self::THEMES[0];
 
@@ -206,6 +209,7 @@ class ReceiptGeneratorController extends Controller
                 'uuid' => (string) Str::uuid(),
                 'receipt_number' => $receiptNumber,
                 'type' => $type,
+                'paper_width' => $paperWidth,
                 'theme_id' => $themeId,
                 'store_name' => trim($input['store_name']),
                 'store_address' => trim($input['store_address']),
@@ -224,13 +228,14 @@ class ReceiptGeneratorController extends Controller
                 Receipt::create($recordData);
             }
 
-            $html = $this->renderThermalHtml($recordData, $theme);
+            $html = $this->renderThermalHtml($recordData, $theme, $paperWidth);
 
             $results[] = [
                 'index' => $index,
                 'uuid' => $recordData['uuid'],
                 'receipt_number' => $receiptNumber,
                 'type' => $type,
+                'paper_width' => $paperWidth,
                 'theme_id' => $themeId,
                 'theme_name' => $theme['name'],
                 'table_number' => $tableNumber,
@@ -251,7 +256,11 @@ class ReceiptGeneratorController extends Controller
             $mimeType = $exportFormat === 'pdf' ? 'application/pdf' : 'image/png';
 
             if (count($results) === 1) {
-                $binary = $this->renderBinaryWithPuppeteer($results[0]['html'], $extension);
+                $binary = $this->renderBinaryWithPuppeteer(
+                    $results[0]['html'],
+                    $extension,
+                    $results[0]['paper_width']
+                );
                 $filename = $results[0]['receipt_number'] . '.' . $extension;
 
                 return response($binary, 200, [
@@ -262,13 +271,18 @@ class ReceiptGeneratorController extends Controller
 
             $files = [];
             foreach ($results as $item) {
-                $binary = $this->renderBinaryWithPuppeteer($item['html'], $extension);
+                $binary = $this->renderBinaryWithPuppeteer(
+                    $item['html'],
+                    $extension,
+                    $item['paper_width']
+                );
                 $encoded = base64_encode($binary);
 
                 $fileEntry = [
                     'index' => $item['index'],
                     'uuid' => $item['uuid'],
                     'receipt_number' => $item['receipt_number'],
+                    'paper_width' => $item['paper_width'],
                     'filename' => $item['receipt_number'] . '.' . $extension,
                     'base64' => $encoded,
                 ];
@@ -299,7 +313,7 @@ class ReceiptGeneratorController extends Controller
         ], 200);
     }
 
-    private function renderBinaryWithPuppeteer(string $html, string $format): string
+    private function renderBinaryWithPuppeteer(string $html, string $format, string $paperWidth = '80mm'): string
     {
         $tempDir = storage_path('app/temp-receipts');
         if (!is_dir($tempDir)) {
@@ -322,6 +336,7 @@ class ReceiptGeneratorController extends Controller
                 $htmlFile,
                 $outFile,
                 $format,
+                $paperWidth,
             ]);
 
             if (!$result->successful() || !file_exists($outFile)) {
@@ -382,8 +397,16 @@ class ReceiptGeneratorController extends Controller
         return 'Rp' . number_format((int) round($amount), 0, ',', '.');
     }
 
-    private function renderThermalHtml(array $data, array $theme): string
+    private function renderThermalHtml(array $data, array $theme, string $paperWidth = '80mm'): string
     {
+        $isCompact = $paperWidth === '50mm';
+        $bodyPadding = $isCompact ? '10px' : '14px';
+        $baseFontSize = $isCompact ? '9.5px' : '11px';
+        $storeFontSize = $isCompact ? '11.5px' : '13.5px';
+        $metaFontSize = $isCompact ? '8.5px' : '10px';
+        $grandFontSize = $isCompact ? '11.5px' : '13.5px';
+        $footerFontSize = $isCompact ? '8px' : '9px';
+
         $badgeText = $data['type'] === 'resto'
             ? ('DINE-IN' . (!empty($data['table_number']) ? ' • MEJA ' . e($data['table_number']) : ''))
             : 'TUNAI / LUNAS';
@@ -412,22 +435,22 @@ class ReceiptGeneratorController extends Controller
             : 'Terima kasih sudah berbelanja!<br>Simpan struk ini sebagai bukti pembayaran sah';
 
         return '<!DOCTYPE html><html lang="id"><head><meta charset="UTF-8"><style>'
-            . '@page { size: 80mm auto; margin: 0; }'
+            . '@page { size: ' . $paperWidth . ' auto; margin: 0; }'
             . '* { box-sizing: border-box; }'
-            . 'html, body { width: 80mm; margin: 0; padding: 0; background: ' . $theme['bg'] . '; }'
-            . 'body { padding: 14px; color: ' . $theme['text'] . '; font-family: ' . $theme['font'] . '; font-size: 11px; }'
+            . 'html, body { width: ' . $paperWidth . '; margin: 0; padding: 0; background: ' . $theme['bg'] . '; }'
+            . 'body { padding: ' . $bodyPadding . '; color: ' . $theme['text'] . '; font-family: ' . $theme['font'] . '; font-size: ' . $baseFontSize . '; }'
             . '.center { text-align: center; }'
-            . '.store-name { font-size: 13.5px; font-weight: bold; color: ' . $theme['accent'] . '; }'
-            . '.muted { font-size: 9.5px; color: ' . $theme['muted'] . '; margin-top: 2px; }'
-            . '.badge { display: inline-block; margin-top: 6px; padding: 2px 8px; border: 1px solid ' . $theme['accent'] . '; font-size: 9px; font-weight: bold; }'
-            . '.line { border-top: ' . $theme['divider'] . '; margin: 8px 0; }'
-            . '.double-line { border-top: ' . $theme['double'] . '; margin: 6px 0; }'
-            . '.meta, .row, .item-detail { display: flex; justify-content: space-between; font-size: 10px; color: ' . $theme['muted'] . '; margin-bottom: 3px; }'
+            . '.store-name { font-size: ' . $storeFontSize . '; font-weight: bold; color: ' . $theme['accent'] . '; }'
+            . '.muted { font-size: ' . $metaFontSize . '; color: ' . $theme['muted'] . '; margin-top: 2px; }'
+            . '.badge { display: inline-block; margin-top: 6px; padding: 2px 6px; border: 1px solid ' . $theme['accent'] . '; font-size: ' . $footerFontSize . '; font-weight: bold; }'
+            . '.line { border-top: ' . $theme['divider'] . '; margin: 7px 0; }'
+            . '.double-line { border-top: ' . $theme['double'] . '; margin: 5px 0; }'
+            . '.meta, .row, .item-detail { display: flex; justify-content: space-between; font-size: ' . $metaFontSize . '; color: ' . $theme['muted'] . '; margin-bottom: 3px; gap: 4px; }'
             . '.item { margin-bottom: 6px; }'
-            . '.item-name { font-weight: bold; color: ' . $theme['text'] . '; }'
-            . '.summary { background: ' . $theme['summary_bg'] . '; padding: 6px 8px; border-radius: 4px; margin-top: 6px; }'
-            . '.grand { display: flex; justify-content: space-between; font-size: 13.5px; font-weight: bold; color: ' . $theme['accent'] . '; margin-top: 4px; }'
-            . '.footer { text-align: center; font-size: 9px; color: ' . $theme['muted'] . '; margin-top: 10px; line-height: 1.4; }'
+            . '.item-name { font-weight: bold; color: ' . $theme['text'] . '; word-break: break-word; }'
+            . '.summary { background: ' . $theme['summary_bg'] . '; padding: 6px; border-radius: 4px; margin-top: 6px; }'
+            . '.grand { display: flex; justify-content: space-between; font-size: ' . $grandFontSize . '; font-weight: bold; color: ' . $theme['accent'] . '; margin-top: 4px; gap: 4px; }'
+            . '.footer { text-align: center; font-size: ' . $footerFontSize . '; color: ' . $theme['muted'] . '; margin-top: 10px; line-height: 1.4; }'
             . '</style></head><body>'
             . '<div class="center">'
             . '<div class="store-name">' . e($data['store_name']) . '</div>'
