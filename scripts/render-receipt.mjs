@@ -1,4 +1,6 @@
 import fs from 'fs';
+import os from 'os';
+import path from 'path';
 import puppeteer from 'puppeteer';
 
 const args = process.argv.slice(2);
@@ -16,16 +18,24 @@ const mmValue = parseFloat(String(paperWidth).replace(/[^0-9.]/g, '')) || 80;
 const viewportWidth = Math.max(120, Math.round((mmValue / 25.4) * 96));
 
 const html = fs.readFileSync(htmlPath, 'utf8');
+const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pptr-profile-'));
 
 const browser = await puppeteer.launch({
   headless: true,
-  args: ['--no-sandbox', '--disable-setuid-sandbox'],
+  userDataDir,
+  timeout: 30000,
+  protocolTimeout: 30000,
+  args: [
+    '--no-sandbox',
+    '--disable-setuid-sandbox',
+    '--disable-dev-shm-usage',
+  ],
 });
 
 try {
   const page = await browser.newPage();
   await page.setViewport({ width: viewportWidth, height: 100, deviceScaleFactor: 2 });
-  await page.setContent(html, { waitUntil: 'domcontentloaded', timeout: 0 });
+  await page.setContent(html, { waitUntil: 'domcontentloaded', timeout: 15000 });
 
   const bodyHeight = await page.evaluate(() => document.body.scrollHeight);
 
@@ -45,5 +55,6 @@ try {
     });
   }
 } finally {
-  await browser.close();
+  await browser.close().catch(() => {});
+  fs.rmSync(userDataDir, { recursive: true, force: true });
 }
