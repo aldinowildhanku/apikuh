@@ -14,6 +14,7 @@ use App\Http\Controllers\GrowAGardenController;
 use App\Http\Controllers\RedMServerController;
 use App\Http\Controllers\PdfController;
 use App\Http\Controllers\ReceiptGeneratorController;
+use App\Http\Controllers\PdfToDocxController;
 
 Route::post('/preview-proxy', [ProxyPreviewController::class, 'preview']) ->middleware('throttle:5,1'); //request maks 5 kali per menit
 Route::post('/convert-data', [DataConverterController::class, 'convert']) ->middleware('throttle:5,1'); 
@@ -38,3 +39,8 @@ Route::post('/merge-pdf', [PdfController::class, 'merge']);
 Route::get('/receipt/templates', [ReceiptGeneratorController::class, 'templates']);
 Route::post('/receipt/generate-batch', [ReceiptGeneratorController::class, 'generateBatch'])
     ->middleware('throttle:10,1');
+Route::prefix('convert/pdf-to-docx')->group(function () {
+    Route::post('/', [PdfToDocxController::class, 'store']);
+    Route::get('/{jobId}/status', [PdfToDocxController::class, 'status']);
+    Route::get('/{jobId}/download', [PdfToDocxController::class, 'download']);
+});
