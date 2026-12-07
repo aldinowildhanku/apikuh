@@ -38,10 +38,19 @@ class ConvertPdfToDocxJob implements ShouldQueue
             'error' => null,
         ], now()->addHours(2));
 
-        $startArg = $this->startPage !== null ? (string) $this->startPage : '';
-        $endArg = $this->endPage !== null ? (string) $this->endPage : '';
+        // Konversi input halaman 1-based ke parameter pdf2docx
+        $startIndex = ($this->startPage !== null && $this->startPage >= 1)
+            ? $this->startPage - 1
+            : 0;
 
-        Cache::lock('pdf-to-docx-exec-lock', 240)->block(120, function () use ($statusKey, $startArg, $endArg) {
+        $endIndex = ($this->endPage !== null && $this->endPage >= 1)
+            ? max($startIndex + 1, $this->endPage)
+            : null;
+
+        $startArg = (string) $startIndex;
+        $endArg = $endIndex !== null ? (string) $endIndex : '';
+
+        Cache::lock('pdf-to-docx-exec-lock', 240)->block(120, function () use ($startArg, $endArg) {
             $result = Process::timeout(150)->run([
                 '/opt/pdf2docx-env/bin/python',
                 base_path('scripts/pdf-to-docx.py'),

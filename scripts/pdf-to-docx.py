@@ -9,8 +9,8 @@ def main():
 
     input_pdf = sys.argv[1]
     output_docx = sys.argv[2]
-    start_page = int(sys.argv[3]) if len(sys.argv) > 3 and sys.argv[3] != "" else 0
-    end_page = int(sys.argv[4]) if len(sys.argv) > 4 and sys.argv[4] != "" else None
+    start_page = int(sys.argv[3]) if len(sys.argv) > 3 and sys.argv[3].strip() != "" else 0
+    end_page = int(sys.argv[4]) if len(sys.argv) > 4 and sys.argv[4].strip() != "" else None
 
     if not os.path.exists(input_pdf):
         sys.stderr.write(f"File tidak ditemukan: {input_pdf}\n")

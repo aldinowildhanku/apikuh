@@ -15,8 +15,8 @@ class PdfToDocxController extends Controller
     {
         $validated = $request->validate([
             'file' => ['required', 'file', 'mimes:pdf', 'max:20480'],
-            'start_page' => ['nullable', 'integer', 'min:0'],
-            'end_page' => ['nullable', 'integer', 'min:1'],
+            'start_page' => ['nullable', 'integer', 'min:1'],
+            'end_page' => ['nullable', 'integer', 'min:1', 'gte:start_page'],
         ]);
 
         $tempInputDir = storage_path('app/temp-pdf-input');
